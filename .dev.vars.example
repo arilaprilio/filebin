@@ -1,0 +1,56 @@
+# ============================
+# Storj (S3-Compatible Storage)
+# ============================
+STORJ_ENDPOINT=https://gateway.storjshare.io
+STORJ_REGION=us-east-1
+STORJ_BUCKET=filebin
+STORJ_ACCESS_KEY=your-access-key
+STORJ_SECRET_KEY=your-secret-key
+
+# ============================
+# Firebase (Firestore Database)
+# ============================
+# Option 1: JSON string of service account
+FIREBASE_SERVICE_ACCOUNT={"type":"service_account","project_id":"...","private_key":"...","client_email":"..."}
+
+# Option 2: Individual env vars
+# FIREBASE_PROJECT_ID=your-project-id
+# FIREBASE_CLIENT_EMAIL=your-client-email@your-project.iam.gserviceaccount.com
+# FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+
+# ============================
+# Admin
+# ============================
+# Wajib diisi dengan password kuat. Jika kosong, login admin otomatis ditolak (fail-closed).
+ADMIN_PASSWORD=ganti-dengan-password-kuat
+
+# Path kustom untuk panel admin & API-nya (opsional, default: admin).
+# Jika diisi misal "kelola-7x9k", maka:
+# - /admin dan /api/admin/* otomatis mengembalikan 404
+# - Panel diakses di /kelola-7x9k
+# ADMIN_PATH=kelola-7x9k
+
+# Rate limit percobaan login admin yang gagal per IP (opsional).
+# ADMIN_LOGIN_MAX_ATTEMPTS=5
+# ADMIN_LOGIN_WINDOW_MINUTES=15
+
+# Rate limit publik per IP (in-memory, opsional).
+# BIN_CREATE_RATE_LIMIT=5
+# BIN_CREATE_WINDOW_SECONDS=60
+# FILE_UPLOAD_RATE_LIMIT=30
+# FILE_UPLOAD_WINDOW_SECONDS=60
+
+# Batas kapasitas storage & ambang penutupan otomatis form upload (opsional).
+# Jika sisa ruang <= STORAGE_LOW_THRESHOLD_MB, form upload otomatis dirantai & API upload membalas 507.
+# STORAGE_LIMIT_GB=25
+# STORAGE_LOW_THRESHOLD_MB=100
+
+# Secret untuk mengenkripsi kredensial Storj di Firestore.
+# Wajib diganti dengan string acak panjang (min. 32 karakter).
+# Jika kosong, ADMIN_PASSWORD digunakan sebagai fallback.
+ADMIN_SETTINGS_SECRET=ganti-dengan-string-acak-minimal-32-karakter
+
+# ============================
+# Cron (Auto-cleanup expired bins)
+# ============================
+CRON_SECRET=random-secret-string-disini

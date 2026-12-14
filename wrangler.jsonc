@@ -1,0 +1,16 @@
+{
+  "name": "filebin",
+  "main": "custom-worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "DB_PROVIDER": "rest"
+  },
+  "triggers": {
+    "crons": ["0 * * * *"]
+  }
+}
