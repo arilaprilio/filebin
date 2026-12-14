@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Database, CheckCircle2, AlertCircle, Loader2, Pencil, Plus, Trash2, Plug, Eye, EyeOff } from 'lucide-react';
+import { Database, CheckCircle2, AlertCircle, Clock, Loader2, Pencil, Plus, Trash2, Plug, Eye, EyeOff } from 'lucide-react';
 import { useToast } from '@/components/Toast';
 import { showConfirm } from '@/lib/swal';
 import StorageMigration from './StorageMigration';
@@ -11,9 +11,42 @@ interface Profile {
   bucket: string;
   endpoint: string;
   region: string;
+  createdAt?: string;
   updatedAt: string;
+  activatedAt?: string | null;
   active: boolean;
   hasCredentials: boolean;
+}
+
+const ROTATION_DAYS = 30;
+const ROTATION_WARN_DAYS = 25;
+
+function elapsedDays(iso: string): number | null {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return null;
+  return Math.max(0, Math.floor((Date.now() - ts) / (1000 * 60 * 60 * 24)));
+}
+
+function formatElapsed(iso: string): string | null {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return null;
+  const diffMs = Math.max(0, Date.now() - ts);
+  const hours = Math.floor(diffMs / (1000 * 60 * 60));
+  const days = Math.floor(hours / 24);
+  if (days >= 1) return `${days} hari`;
+  if (hours >= 1) return `${hours} jam`;
+  const mins = Math.floor(diffMs / (1000 * 60));
+  return mins >= 1 ? `${mins} menit` : '';
+}
+
+function formatShortDate(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  return new Date(ts).toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 const EMPTY = {
@@ -41,7 +74,7 @@ export default function StorageSettings({ apiBase = '/api/admin' }: { apiBase?: 
 
   async function load() {
     try {
-      const res = await fetch(storageUrl);
+      const res = await fetch(storageUrl, { cache: 'no-store' });
       if (!res.ok) throw new Error('Gagal memuat profil');
       const data = await res.json();
       setProfiles(data.profiles || []);
@@ -280,8 +313,47 @@ export default function StorageSettings({ apiBase = '/api/admin' }: { apiBase?: 
                     <span className="font-bold font-mono text-sm text-[var(--color-ink)]">{profile.bucket}</span>
                     {profile.active && <span className="neo-badge neo-badge-green !text-xs !py-0.5 !px-2">Aktif</span>}
                     {profile.id === 'legacy' && <span className="text-xs font-medium text-[var(--color-ink-muted)]">dari .env</span>}
+                    {(() => {
+                      const refIso = profile.createdAt || profile.activatedAt;
+                      const days = refIso ? elapsedDays(refIso) : null;
+                      if (days === null || days < ROTATION_WARN_DAYS) return null;
+                      const overdue = days >= ROTATION_DAYS;
+                      const remaining = Math.max(0, ROTATION_DAYS - days);
+                      return (
+                        <span className={`neo-badge !text-xs !py-0.5 !px-2 ${overdue ? 'neo-badge-pink' : 'neo-badge-yellow'}`}>
+                          {overdue ? `Waktunya rotasi (${days} hari)` : `Segera rotasi (sisa ${remaining} hari)`}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <p className="text-xs text-[var(--color-ink-muted)] truncate">{profile.endpoint} · {profile.region} · ID: {profile.id}</p>
+                  {(profile.createdAt || profile.activatedAt) && (() => {
+                    const createdElapsed = profile.createdAt ? formatElapsed(profile.createdAt) : null;
+                    const activeElapsed = profile.active && profile.activatedAt ? formatElapsed(profile.activatedAt) : null;
+                    const activeDays = profile.active && profile.activatedAt ? elapsedDays(profile.activatedAt) : null;
+                    if (createdElapsed === null && activeElapsed === null) return null;
+                    return (
+                      <p className="text-xs text-[var(--color-ink-muted)] flex items-center gap-1.5 flex-wrap mt-1">
+                        <Clock size={12} aria-hidden="true" className="shrink-0" />
+                        {createdElapsed !== null && profile.createdAt && (
+                          <span>
+                            {createdElapsed ? `Ditambah ${createdElapsed} lalu` : 'Baru ditambahkan'} ({formatShortDate(profile.createdAt)})
+                          </span>
+                        )}
+                        {createdElapsed !== null && activeElapsed !== null && (
+                          <span aria-hidden="true">·</span>
+                        )}
+                        {activeElapsed !== null && profile.activatedAt && (
+                          <span className="font-bold text-[var(--color-ink)]">
+                            {activeDays !== null
+                              ? `Aktif ${activeDays}/${ROTATION_DAYS} hari`
+                              : (activeElapsed ? `Aktif ${activeElapsed}` : 'Baru diaktifkan')}
+                            {' '}(sejak {formatShortDate(profile.activatedAt)})
+                          </span>
+                        )}
+                      </p>
+                    );
+                  })()}
                 </div>
                 <div className="flex gap-2 flex-wrap shrink-0">
                   <button

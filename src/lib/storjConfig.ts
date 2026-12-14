@@ -8,6 +8,7 @@ export interface StorjCredentials {
   bucket: string;
   accessKey: string;
   secretKey: string;
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -17,6 +18,8 @@ const CACHE_TTL_MS = 5000;
 
 interface StoredSettings {
   activeId: string;
+  activatedAt?: string;
+  updatedAt?: string;
   profiles: Record<string, string>; // profile id -> AES-GCM encrypted credentials
 }
 
@@ -59,6 +62,10 @@ function decrypt(payload: string): string {
 }
 
 export function envStorageProfile(): StorjCredentials {
+  const startedAt = process.env.STORJ_STARTED_AT?.trim();
+  const validStart = startedAt && !Number.isNaN(Date.parse(startedAt))
+    ? new Date(startedAt).toISOString()
+    : '';
   return {
     id: LEGACY_STORAGE_ID,
     endpoint: process.env.STORJ_ENDPOINT || 'https://gateway.storjshare.io',
@@ -66,6 +73,7 @@ export function envStorageProfile(): StorjCredentials {
     bucket: process.env.STORJ_BUCKET || 'filebin',
     accessKey: process.env.STORJ_ACCESS_KEY || '',
     secretKey: process.env.STORJ_SECRET_KEY || '',
+    createdAt: validStart,
     updatedAt: '',
   };
 }
@@ -99,6 +107,8 @@ async function readSettings(): Promise<StoredSettings> {
   const data = doc.exists ? doc.data() as Partial<StoredSettings> : {};
   const settings: StoredSettings = {
     activeId: typeof data.activeId === 'string' ? data.activeId : LEGACY_STORAGE_ID,
+    activatedAt: typeof data.activatedAt === 'string' ? data.activatedAt : undefined,
+    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
     profiles: data.profiles && typeof data.profiles === 'object' ? data.profiles : {},
   };
 
@@ -106,14 +116,13 @@ async function readSettings(): Promise<StoredSettings> {
   return settings;
 }
 
-/** Resolve a profile. Undefined ids are legacy files, pinned to the original .env credentials. */
+/** Resolve a profile. The legacy profile always reads live from .env / environment secrets. */
 export async function getStorageProfile(id = LEGACY_STORAGE_ID): Promise<StorjCredentials> {
-  const settings = await readSettings();
-  if (id === LEGACY_STORAGE_ID && !settings.profiles[LEGACY_STORAGE_ID]) return envStorageProfile();
+  if (id === LEGACY_STORAGE_ID) return envStorageProfile();
 
+  const settings = await readSettings();
   const encrypted = settings.profiles[id];
   if (!encrypted) {
-    if (id === LEGACY_STORAGE_ID) return envStorageProfile();
     throw new Error('Storage profile tidak ditemukan');
   }
   return JSON.parse(decrypt(encrypted)) as StorjCredentials;
@@ -121,21 +130,51 @@ export async function getStorageProfile(id = LEGACY_STORAGE_ID): Promise<StorjCr
 
 export async function getActiveStorageId(): Promise<string> {
   const settings = await readSettings();
-  return settings.profiles[settings.activeId] ? settings.activeId : LEGACY_STORAGE_ID;
+  return settings.activeId !== LEGACY_STORAGE_ID && settings.profiles[settings.activeId]
+    ? settings.activeId
+    : LEGACY_STORAGE_ID;
 }
 
 export async function getActiveStorageProfile(): Promise<StorjCredentials> {
   return getStorageProfile(await getActiveStorageId());
 }
 
-export async function listStorageProfiles(): Promise<{ id: string; bucket: string; endpoint: string; region: string; updatedAt: string; active: boolean }[]> {
-  const settings = await readSettings();
-  const activeId = settings.profiles[settings.activeId] ? settings.activeId : LEGACY_STORAGE_ID;
-  const ids = new Set([LEGACY_STORAGE_ID, ...Object.keys(settings.profiles)]);
+export interface PublicStorageProfile {
+  id: string;
+  bucket: string;
+  endpoint: string;
+  region: string;
+  createdAt: string;
+  updatedAt: string;
+  activatedAt: string | null;
+  active: boolean;
+}
 
-  return Promise.all([...ids].map(async id => {
-    const p = id === LEGACY_STORAGE_ID && !settings.profiles[id] ? envStorageProfile() : await getStorageProfile(id);
-    return { id: p.id, bucket: p.bucket, endpoint: p.endpoint, region: p.region, updatedAt: p.updatedAt, active: id === activeId };
+export async function listStorageProfiles(): Promise<PublicStorageProfile[]> {
+  const settings = await readSettings();
+  const activeId = settings.activeId !== LEGACY_STORAGE_ID && settings.profiles[settings.activeId]
+    ? settings.activeId
+    : LEGACY_STORAGE_ID;
+  const activeSince = settings.activatedAt || settings.updatedAt || null;
+  const customIds = Object.keys(settings.profiles).filter(id => id !== LEGACY_STORAGE_ID);
+  const ids = [LEGACY_STORAGE_ID, ...customIds];
+
+  return Promise.all(ids.map(async id => {
+    const p = id === LEGACY_STORAGE_ID ? envStorageProfile() : await getStorageProfile(id);
+    const isActive = id === activeId;
+    const resolvedActivatedAt = isActive
+      ? (id === LEGACY_STORAGE_ID ? (p.createdAt || activeSince) : activeSince)
+      : null;
+    return {
+      id: p.id,
+      bucket: p.bucket,
+      endpoint: p.endpoint,
+      region: p.region,
+      createdAt: p.createdAt || p.updatedAt || '',
+      updatedAt: p.updatedAt,
+      activatedAt: resolvedActivatedAt,
+      active: isActive,
+    };
   }));
 }
 
@@ -146,7 +185,9 @@ export async function saveStorageProfile(input: Partial<StorjCredentials>, reque
 
   if (id === LEGACY_STORAGE_ID) throw new Error('Profil legacy tidak dapat diedit');
 
+  const now = new Date().toISOString();
   const previous = settings.profiles[id] ? await getStorageProfile(id) : null;
+  const wasAlreadyActive = settings.activeId === id;
   const merged: StorjCredentials = {
     id,
     endpoint: input.endpoint || previous?.endpoint || '',
@@ -154,23 +195,24 @@ export async function saveStorageProfile(input: Partial<StorjCredentials>, reque
     bucket: input.bucket || previous?.bucket || '',
     accessKey: input.accessKey?.trim() || previous?.accessKey || '',
     secretKey: input.secretKey?.trim() || previous?.secretKey || '',
-    updatedAt: new Date().toISOString(),
+    createdAt: previous?.createdAt || previous?.updatedAt || now,
+    updatedAt: now,
   };
 
   const validationError = validateStorageInput(merged);
   if (validationError) throw new Error(validationError);
 
-  // On first custom profile, pin the original env credentials for legacy files.
-  if (!settings.profiles[LEGACY_STORAGE_ID]) {
-    settings.profiles[LEGACY_STORAGE_ID] = encrypt(JSON.stringify(envStorageProfile()));
-  }
+  // Drop any old pinned legacy snapshot so legacy always tracks live env vars.
+  delete settings.profiles[LEGACY_STORAGE_ID];
   settings.profiles[id] = encrypt(JSON.stringify(merged));
   settings.activeId = id;
+  const activatedAt = wasAlreadyActive && settings.activatedAt ? settings.activatedAt : now;
 
   await db.collection(ADMIN_COLLECTION).doc(DOC_ID).set({
     activeId: settings.activeId,
+    activatedAt,
     profiles: settings.profiles,
-    updatedAt: merged.updatedAt,
+    updatedAt: now,
   });
   cache = null;
   return merged;
@@ -179,11 +221,16 @@ export async function saveStorageProfile(input: Partial<StorjCredentials>, reque
 export async function activateStorageProfile(id: string): Promise<void> {
   const settings = await readSettings();
   if (id !== LEGACY_STORAGE_ID && !settings.profiles[id]) throw new Error('Profil tidak ditemukan');
-  if (id === LEGACY_STORAGE_ID && !settings.profiles[id]) {
-    settings.profiles[LEGACY_STORAGE_ID] = encrypt(JSON.stringify(envStorageProfile()));
-  }
+
+  const now = new Date().toISOString();
+  delete settings.profiles[LEGACY_STORAGE_ID];
   settings.activeId = id;
-  await db.collection(ADMIN_COLLECTION).doc(DOC_ID).set(settings, { merge: true });
+  await db.collection(ADMIN_COLLECTION).doc(DOC_ID).set({
+    activeId: settings.activeId,
+    activatedAt: now,
+    profiles: settings.profiles,
+    updatedAt: now,
+  });
   cache = null;
 }
 

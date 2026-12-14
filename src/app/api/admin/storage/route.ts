@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
   if (denied) return denied;
   try {
     const profiles = await listStorageProfiles();
-    return NextResponse.json({ profiles });
+    return NextResponse.json({ profiles }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('Storage settings read failed:', error);
     return NextResponse.json({ error: 'Gagal membaca pengaturan storage' }, { status: 500 });

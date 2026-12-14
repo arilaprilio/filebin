@@ -4,8 +4,12 @@ import { getStorageProfile, type StorjCredentials, LEGACY_STORAGE_ID } from '@/l
 
 const clients = new Map<string, S3Client>();
 
+function clientCacheKey(profile: StorjCredentials): string {
+  return `${profile.id}:${profile.endpoint}:${profile.region}:${profile.bucket}:${profile.accessKey.slice(0, 8)}:${profile.updatedAt}`;
+}
+
 function clientFor(profile: StorjCredentials): S3Client {
-  const cacheKey = `${profile.id}:${profile.updatedAt}`;
+  const cacheKey = clientCacheKey(profile);
   const existing = clients.get(cacheKey);
   if (existing) return existing;
 
@@ -111,6 +115,6 @@ export async function testStorageConnection(profile: StorjCredentials): Promise<
     return { ok: false, error: safeStorageError(error) };
   } finally {
     client.destroy();
-    clients.delete(`${profile.id}:${profile.updatedAt}`);
+    clients.delete(clientCacheKey(profile));
   }
 }
